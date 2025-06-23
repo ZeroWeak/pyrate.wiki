@@ -56,40 +56,14 @@ class ParamBuilder:
                     self.params[section][key] = self.bool_param(value)
 
                 elif isinstance(value, int):
-                    low, high = 0, value * 2
-                    if key == "cooldown_lookback":
-                        low, high = 2, min(self.epochs * 2, 48)
-                    elif "rsi" in key or "stoch" in key:
-                        low, high = 0, 100
-                    elif "period" in key:
-                        low, high = 5, 50
-                    elif "trade_limit" in key:
-                        low, high = 2, 10
-                    elif "duration" in key:
-                        low, high = 12, 200
-                    elif "open_trades" in key:
-                        low, high = 70, 100
-
-                    self.params[section][key] = self.int_param(value, low, high)
+                    low, high = max(0, value - self.epochs * 0.5), min(value * 2, value + self.epochs * 0.5)
+                    self.params[section][key] = self.int_param(value, int(low), int(high))
 
                 elif isinstance(value, float):
-                    low, high = 0.01, value * 2
-                    decimals = 3
-                    if "stop" in key or "offset" in key:
-                        if "positive_offset" in key:
-                            low, high = 0.5, 1.0
-                        elif "positive" in key:
-                            low, high = 0.01, 0.5
-                        else:
-                            low, high = 1.0, 3.0
-                    elif "roi" in section:
-                        if key == "0":
-                            low, high = 0.01, 0.20
-                        elif key == "2":
-                            low, high = 0.01, 0.10
-                        else:
-                            low, high = 0.01, 0.05
-
+                    percent = max(0.02, min(0.1, self.epochs * 0.002))  # 2%–10%
+                    decimals = 4 if value < 0.05 else 3 if value < 1 else 2
+                    low = max(0.001, round(value * (1 - percent), decimals))
+                    high = round(value * (1 + percent), decimals)
                     self.params[section][key] = self.dec_param(value, low, high, decimals)
 
                 elif isinstance(value, str):
@@ -119,16 +93,63 @@ class ParamBuilder:
                 t_val = sorted_times[i]
                 p_val = roi_dict[str(t_val)]
 
-                self.optimize = True if self.param == "nil" or t_key == self.param or p_key == self.param else False
-                new_roi[t_key] = self.int_param(t_val, 10, 600)
-                new_roi[p_key] = self.dec_param(p_val, 0.01, 0.3)
+                # Use fixed time values (non-optimized)
+                new_roi[t_key] = {
+                    "type": "IntParameter",
+                    "low": 10,
+                    "high": 600,
+                    "default": t_val,
+                    "optimize": False
+                }
+
+                # Calculate % range for decimal precision tuning
+                percent = max(0.02, min(0.1, self.epochs * 0.002))  # 2–10% window
+                decimals = 4 if p_val < 0.05 else 3 if p_val < 1 else 2
+                low = max(0.001, round(p_val * (1 - percent), decimals))
+                high = round(p_val * (1 + percent), decimals)
+
+                # Adjust param type if value behaves like integer
+                if p_val >= 1 and round(p_val) == p_val:
+                    new_roi[p_key] = {
+                        "type": "IntParameter",
+                        "low": max(1, int(low)),
+                        "high": int(high),
+                        "default": int(p_val),
+                        "optimize": True
+                    }
+                else:
+                    new_roi[p_key] = self.dec_param(
+                        p_val,
+                        low,
+                        high,
+                        decimals
+                    )
 
             self.params["roi"] = new_roi
 
-        # Replace stoploss with atr_stoploss_multiplier
+        # Stoploss Optimization
         if "stoploss" in self.params and "stoploss" in fibbo_params["stoploss"]:
             del self.params["stoploss"]["stoploss"]
-            self.optimize = True if self.param == "nil" or "atr_stoploss_multiplier" == self.param else False
-            self.params["stoploss"]["atr_stoploss_multiplier"] = self.dec_param(1.5, 1, 3)
+
+            base_val = fibbo_params["stoploss"].get("atr_stoploss_multiplier", 1.5)
+            self.optimize = True if self.param == "nil" or self.param == "atr_stoploss_multiplier" else False
+
+            percent = max(0.02, min(0.1, self.epochs * 0.002))  # 2–10%
+            decimals = 3 if base_val < 1 else 2
+            low = round(max(0.5, base_val * (1 - percent)), decimals)
+            high = round(base_val * (1 + percent), decimals)
+
+            if base_val >= 1 and round(base_val) == base_val:
+                self.params["stoploss"]["atr_stoploss_multiplier"] = {
+                    "type": "IntParameter",
+                    "low": max(1, int(low)),
+                    "high": int(high),
+                    "default": int(base_val),
+                    "optimize": self.optimize
+                }
+            else:
+                param = self.dec_param(base_val, low, high, decimals)
+                param["optimize"] = self.optimize
+                self.params["stoploss"]["atr_stoploss_multiplier"] = param
 
         return self.params

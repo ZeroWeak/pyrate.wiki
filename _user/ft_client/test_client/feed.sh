@@ -115,8 +115,9 @@ hyperopt() {
         -H "Accept: application/vnd.github+json" \
         -H "Authorization: Bearer $GH_TOKEN" \
         -H "X-GitHub-Api-Version: 2022-11-28" \
-         https://api.github.com/repos/$TARGET_REPOSITORY/actions/variables/PARAMS_JSON \
-        -d "$(jq -n '{name:"PARAMS_JSON", value:$value}' --arg value "$(cat "$STRATEGY")")"
+        -d "$(jq -n '{name:"PARAMS_JSON", value:$value}' --arg value "$(cat "$STRATEGY")")" \
+         https://api.github.com/repos/$( [[ "$GITHUB_JOB" == "lexering" ]] && echo "$TARGET_REPOSITORY" || echo "$GITHUB_REPOSITORY" )/actions/variables/PARAMS_JSON
+      [[ "$GITHUB_JOB" != "lexering" ]] && gh workflow run "main.yml"
     fi
   done
 }
@@ -239,6 +240,10 @@ else
   calculate_score
   OLD_SCORE=$SCORE
   echo "SCORE: $OLD_SCORE"
+  if [[ "$OLD_SCORE" == "100" ]]; then
+    [[ "$GITHUB_JOB" == "lexering" ]] && gh workflow run "main.yml"
+    exit 1
+  fi
 
   echo -e "\n$hr\nRUN HYPEROPT\n$hr"
   #Ref: https://www.freqtrade.io/en/stable/hyperopt
